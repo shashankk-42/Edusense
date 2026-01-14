@@ -1,0 +1,67 @@
+[
+  {
+    "start": "0:08:10",
+    "end": "0:08:20",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:11:50",
+    "end": "0:12:00",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:15:40",
+    "end": "0:15:50",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:17:40",
+    "end": "0:17:50",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:18:10",
+    "end": "0:18:40",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:20:10",
+    "end": "0:20:20",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:20:50",
+    "end": "0:21:00",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:21:40",
+    "end": "0:21:50",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:23:30",
+    "end": "0:24:00",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:24:20",
+    "end": "0:24:30",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:25:30",
+    "end": "0:25:40",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:26:30",
+    "end": "0:26:40",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:29:40",
+    "end": "0:29:50",
+    "reason": "detected sustained negative emotions (until end of log)"
+  }
+]

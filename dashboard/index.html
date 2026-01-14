@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Edusense+ Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script type="module">
+        // Import necessary Firebase modules
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, query, onSnapshot, addDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global variables to expose Firebase instances and user state to the main script
+        window.firebaseApp = null;
+        window.firestoreDb = null;
+        window.firebaseAuth = null;
+        window.getFirebaseUserId = () => null; // Function to get current user ID
+        window.isFirebaseAuthReady = () => false; // Flag for Firebase auth readiness
+        window.getFirebaseAppId = () => null; // Function to get the app ID
+        window.currentComments = []; // Array to store all comments fetched from Firestore
+
+        /**
+         * Initializes Firebase application, authenticates the user, and sets up Firestore listeners.
+         * Handles both custom token and anonymous authentication.
+         */
+        async function initializeFirebaseAndAuth() {
+            try {
+                // Parse Firebase configuration provided by the environment
+                const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+
+                // Check if Firebase configuration is available
+                if (Object.keys(firebaseConfig).length > 0) {
+                    // Initialize Firebase app, Firestore, and Auth services
+                    const firebaseAppInstance = initializeApp(firebaseConfig);
+                    const firestoreDbInstance = getFirestore(firebaseAppInstance);
+                    const firebaseAuthInstance = getAuth(firebaseAppInstance);
+
+                    // Assign instances to global window object for access by other scripts
+                    window.firebaseApp = firebaseAppInstance;
+                    window.firestoreDb = firestoreDbInstance;
+                    window.firebaseAuth = firebaseAuthInstance;
+                    // Get the application ID, falling back to 'default-app-id' if not defined
+                    window.getFirebaseAppId = () => typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+                    // Attempt to sign in with a custom token if available, otherwise sign in anonymously
+                    if (typeof __initial_auth_token !== 'undefined') {
+                        await signInWithCustomToken(firebaseAuthInstance, __initial_auth_token);
+                        console.log('Signed in with custom token.');
+                    } else {
+                        await signInAnonymously(firebaseAuthInstance);
+                        console.log('Signed in anonymously.');
+                    }
+
+                    // Set up an authentication state change listener
+                    onAuthStateChanged(firebaseAuthInstance, (user) => {
+                        if (user) {
+                            window.getFirebaseUserId = () => user.uid;
+                            window.isFirebaseAuthReady = () => true; // Mark authentication as ready
+                            // Set up Firestore listeners only after the user is authenticated
+                            window.setupFirestoreListeners();
+                        } else {
+                            window.getFirebaseUserId = () => crypto.randomUUID();
+                            window.isFirebaseAuthReady = () => true; // Mark ready even for anonymous
+                            // Still set up listeners; Firestore security rules will handle access
+                            window.setupFirestoreListeners();
+                        }
+                        // Update the state of the comment submission button based on auth and selected student
+                        const commentInput = document.getElementById('comment-input');
+                        const submitCommentBtn = document.getElementById('submit-comment-btn');
+                        const currentSelectedStudent = document.getElementById('student-select').value;
+                        submitCommentBtn.disabled = !window.isFirebaseAuthReady() || !currentSelectedStudent || commentInput.value.trim() === '';
+                    });
+
+                } else {
+                    console.error("Firebase config is missing. Commenting features will be disabled.");
+                    // No UI error message for firebase config, as requested
+                }
+            } catch (error) {
+                console.error("Error initializing Firebase:", error);
+                // No UI error message for firebase initialization, as requested
+            }
+        }
+
+        // Set up Firestore listener to fetch real-time comments
+        window.setupFirestoreListeners = function() {
+            const db = window.firestoreDb;
+            const userId = window.getFirebaseUserId();
+            const appId = window.getFirebaseAppId();
+
+            if (window.isFirebaseAuthReady() && db && userId && appId) {
+                // Define the Firestore collection path for student comments
+                // Data is stored privately for the user: /artifacts/{appId}/users/{userId}/student_comments
+                const commentsRef = collection(db, `artifacts/${appId}/users/${userId}/student_comments`);
+                const q = query(commentsRef); // Create a query. Note: orderBy is avoided to prevent requiring manual index creation.
+
+                // Listen for real-time updates to the comments collection
+                onSnapshot(q, (snapshot) => {
+                    const comments = [];
+                    snapshot.forEach(doc => {
+                        comments.push({ id: doc.id, ...doc.data() }); // Add document ID and data to comments array
+                    });
+                    console.log("Fetched comments:", comments);
+                    window.currentComments = comments; // Update the global comments array
+                    // Re-render comments for the currently selected student
+                    if (typeof window.renderCommentsForStudent === 'function') {
+                        window.renderCommentsForStudent(comments);
+                    }
+                }, (error) => {
+                    console.error("Error fetching comments:", error);
+                });
+            } else {
+                console.log("Firestore listeners not set up: Auth not ready or DB/userId/appId missing.");
+            }
+        };
+
+        // Initialize Firebase and authentication when the DOM content is fully loaded
+        document.addEventListener('DOMContentLoaded', initializeFirebaseAndAuth);
+    </script>
+    <style>
+        /* Custom scrollbar for better aesthetics */
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #e0e7ff; /* Light blue track */
+            border-radius: 10px;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #818cf8; /* Indigo thumb */
+            border-radius: 10px;
+            border: 2px solid #e0e7ff; /* Match track background */
+        }
+
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: #6366f1; /* Darker indigo on hover */
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-gray-100 to-gray-200 min-h-screen flex flex-col items-center py-8 font-sans">
+    <div class="container max-w-4xl mx-auto p-6 bg-white shadow-xl rounded-xl flex flex-col md:flex-row gap-6">
+
+        <div class="w-full md:w-1/2 flex flex-col space-y-6">
+            <h1 class="text-4xl font-extrabold text-gray-800 mb-4 tracking-tight text-center md:text-left">Edusense+ Dashboard</h1>
+
+            <div class="bg-indigo-50 p-4 rounded-lg shadow-sm border border-indigo-200 flex flex-col sm:flex-row justify-between items-center space-y-3 sm:space-y-0 sm:space-x-3">
+                <label for="student-select" class="block text-lg font-semibold text-indigo-800 flex-shrink-0">Select Student:</label>
+                <select id="student-select" class="block w-full sm:w-auto py-2 px-3 border border-indigo-300 bg-white rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-base cursor-pointer flex-grow transition-all duration-200">
+                    <option value="">-- Select a Student --</option>
+                </select>
+                <button id="refresh-data-btn" class="w-full sm:w-auto inline-flex items-center justify-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition-colors duration-200">
+                    Refresh Data
+                </button>
+            </div>
+
+            <div id="loading-indicator" class="hidden flex items-center justify-center py-4 text-gray-600">
+                <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-indigo-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                <span>Loading data...</span>
+            </div>
+
+
+            <div class="bg-purple-50 p-4 rounded-lg shadow-sm border border-purple-200">
+                <h2 class="text-xl font-semibold text-purple-800 mb-3">Confusion Zones</h2>
+                <div id="confusion-zones-display" class="space-y-2 text-purple-700 text-sm min-h-[50px]">
+                    <p class="text-gray-500">Select a student to see their confusion zones.</p>
+                </div>
+            </div>
+
+            <div class="bg-green-50 p-4 rounded-lg shadow-sm border border-green-200">
+                <h2 class="text-xl font-semibold text-green-800 mb-3">Student Emotion Timeline</h2>
+                <div class="relative h-40"> 
+                    <canvas id="emotionChart" class="w-full h-full"></canvas> 
+                </div>
+                <p class="text-sm text-gray-600 mt-2">
+                    <span class="font-medium text-green-700">Note:</span> This chart displays a sample emotion distribution. In a full application, detailed emotion data for each student would be loaded dynamically.
+                </p>
+            </div>
+
+            <div class="bg-blue-50 p-4 rounded-lg shadow-sm border border-blue-200">
+                <div id="comments-display" class="space-y-3 text-blue-700 max-h-48 overflow-y-auto pr-2 custom-scrollbar">
+                    <p class="text-gray-500 text-sm">No comments yet. Select a student to add one.</p>
+                </div>
+                <div class="mt-4">
+                    <textarea id="comment-input" rows="3" class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 resize-y" placeholder="Write a comment..."></textarea>
+                    <button id="submit-comment-btn" class="mt-2 w-full inline-flex items-center justify-center px-4 py-2 border border-transparent text-base font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed">
+                        Add Comment
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="w-full md:w-1/2 flex flex-col space-y-6">
+            <div class="bg-yellow-50 p-4 rounded-lg shadow-sm border border-yellow-200">
+                <h2 class="text-xl font-semibold text-yellow-800 mb-3">WhatsApp Message Student</h2>
+                <p class="text-sm text-gray-600 mb-4">
+                    Initiate a WhatsApp chat with the selected student.
+                    <br><span class="font-medium text-yellow-700">Note:</span> This will open WhatsApp Web with a pre-filled message, including the student's *simulated* phone number. You will need to select the contact to send the message.
+                </p>
+                <div class="mb-4">
+                    <label for="whatsapp-message" class="block text-sm font-medium text-gray-700 mb-2">Message (editable):</label>
+                    <textarea id="whatsapp-message" rows="8" class="block w-full rounded-md border-gray-300 shadow-sm focus:border-green-500 focus:ring-green-500 sm:text-sm p-2 resize-y" placeholder="Hi [Student Name], I noticed you might be confused. Let's chat!"></textarea>
+                </div>
+                <button id="send-whatsapp-btn" class="w-full inline-flex items-center justify-center px-4 py-2 border border-transparent text-base font-medium rounded-md shadow-sm text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed">
+                    Open WhatsApp Chat
+                </button>
+            </div>
+        </div>
+
+    </div>
+
+    <div id="app-modal" class="hidden fixed inset-0 bg-gray-900 bg-opacity-70 overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
+        <div class="bg-white p-6 rounded-lg shadow-2xl max-w-sm w-full mx-auto transform transition-all duration-300 scale-95 opacity-0" id="modal-content-container">
+            <div class="flex justify-between items-center mb-4 border-b pb-2">
+                <h3 id="modal-title" class="text-xl font-bold text-gray-800"></h3>
+                <button class="text-gray-500 hover:text-gray-700 text-2xl font-light leading-none" onclick="hideModal()">&times;</button>
+            </div>
+            <p id="modal-content" class="text-gray-700 text-base mb-6"></p>
+            <div class="flex justify-end">
+                <button class="px-5 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500" onclick="hideModal()">OK</button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        // Helper function to display the custom modal
+        function showModal(title, content) {
+            document.getElementById('modal-title').textContent = title;
+            document.getElementById('modal-content').textContent = content;
+            document.getElementById('app-modal').classList.remove('hidden');
+            // Animate modal in
+            setTimeout(() => {
+                document.getElementById('modal-content-container').classList.add('scale-100', 'opacity-100');
+                document.getElementById('modal-content-container').classList.remove('scale-95', 'opacity-0');
+            }, 50); // Small delay to ensure hidden is removed first
+        }
+
+        // Helper function to hide the custom modal
+        function hideModal() {
+            // Animate modal out
+            document.getElementById('modal-content-container').classList.add('scale-95', 'opacity-0');
+            document.getElementById('modal-content-container').classList.remove('scale-100', 'opacity-100');
+            setTimeout(() => {
+                document.getElementById('app-modal').classList.add('hidden');
+            }, 300); // Match transition duration
+        }
+        window.showModal = showModal; // Make showModal globally accessible for Firebase script
+
+        // --- NEW: Global variables for fetched data ---
+        let currentStudentConfusionZones = [];
+        let whatsappNumbersMap = new Map(); // Map to store studentName -> whatsapp_number
+
+        // Helper functions for loading indicator
+        function showLoading() {
+            document.getElementById('loading-indicator').classList.remove('hidden');
+        }
+
+        function hideLoading() {
+            document.getElementById('loading-indicator').classList.add('hidden');
+        }
+
+        // Function to fetch whatsapp numbers data and use it to populate student names
+        async function fetchWhatsappNumbersAndPopulateStudents() {
+            showLoading();
+            try {
+                // Modified URL to use absolute path from server root
+                const response = await fetch('/data/logs/whatsapp_numbers.json');
+                let studentNames = [];
+                if (!response.ok) {
+                    if (response.status === 404) {
+                        console.warn("whatsapp_numbers.json not found. Falling back to predefined student names.");
+                        // Fallback to a predefined list if the file is not found
+                        const defaultNames = ["Aanya", "Aditya", "Arjun", "Aryan", "Avani", "Dhruv", "Diya", "Ishaan", "Kabir", "Kiara",
+                                            "Mira", "Myra", "Pari", "Reyansh", "Rohan", "Shanaya", "Siddharth", "Siya", "Vivaan", "Zara"];
+                        studentNames = defaultNames.sort();
+                    } else {
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+                    whatsappNumbersMap.clear(); // Clear any old data
+                } else {
+                    const data = await response.json();
+                    whatsappNumbersMap.clear(); // Clear previous data
+                    data.forEach(entry => {
+                        whatsappNumbersMap.set(entry.student_name, entry.whatsapp_number);
+                        studentNames.push(entry.student_name);
+                    });
+                    studentNames.sort(); // Sort the names fetched from the JSON
+                    console.log('WhatsApp numbers fetched and students populated:', whatsappNumbersMap);
+                }
+
+                populateStudents(studentNames); // Populate the dropdown with fetched or default names
+
+                // Optionally select the first student if available and trigger change event
+                if (studentNames.length > 0) {
+                    studentSelect.value = studentNames[0];
+                    studentSelect.dispatchEvent(new Event('change')); // Trigger change event to update UI
+                }
+
+            } catch (error) {
+                console.error('Error fetching WhatsApp numbers and student list:', error);
+                showModal('Error', 'Failed to load student names or WhatsApp numbers. Please ensure `generate_whatsapp_numbers.py` has been run and the server is running.');
+                // Ensure dropdown is still populated with at least default names on critical error
+                populateStudents([]);
+            } finally {
+                hideLoading();
+            }
+        }
+
+
+        // Function to generate sample emotion data for the chart (unchanged)
+        function generateSampleEmotionData(durationMinutes = 30, intervalSeconds = 10) {
+            const data = [];
+            const emotions = ['happy', 'neutral', 'sad', 'angry', 'fear', 'surprise'];
+            const weights = {'happy': 0.2, 'neutral': 0.4, 'sad': 0.15, 'angry': 0.05, 'fear': 0.1, 'surprise': 0.1};
+
+            function randomChoice(arr, weights) {
+                const total = weights.reduce((sum, w) => sum + w, 0);
+                let rand = Math.random() * total;
+                for (let i = 0; i < arr.length; i++) {
+                    if (rand < weights[i]) {
+                        return arr[i];
+                    }
+                    rand -= weights[i];
+                }
+                return arr[arr.length - 1];
+            }
+
+            for (let t = 0; t < durationMinutes * 60; t += intervalSeconds) {
+                const timestamp = new Date(t * 1000).toISOString().substr(11, 8);
+                const emotion = randomChoice(emotions, Object.values(weights));
+                data.push({ timestamp, emotion });
+            }
+            return data;
+        }
+
+        const fullSampleEmotionData = generateSampleEmotionData();
+
+        // Get references to DOM elements
+        const studentSelect = document.getElementById('student-select');
+        const confusionZonesDisplay = document.getElementById('confusion-zones-display');
+        const whatsappMessageInput = document.getElementById('whatsapp-message');
+        const sendWhatsappBtn = document.getElementById('send-whatsapp-btn');
+        const commentInput = document.getElementById('comment-input');
+        const submitCommentBtn = document.getElementById('submit-comment-btn');
+        const commentsDisplay = document.getElementById('comments-display');
+        const refreshDataBtn = document.getElementById('refresh-data-btn'); // New button reference
+
+        let emotionChartInstance = null;
+        let currentSelectedStudent = null;
+
+        /**
+         * Populates the student selection dropdown with a list of unique names.
+         * @param {Array<string>} studentNames - An array of student names to populate the dropdown.
+         */
+        function populateStudents(studentNames) {
+            studentSelect.innerHTML = '<option value="">-- Select a Student --</option>'; // Reset dropdown
+            if (studentNames && studentNames.length > 0) {
+                studentNames.forEach(student => {
+                    const option = document.createElement('option');
+                    option.value = student;
+                    option.textContent = student;
+                    studentSelect.appendChild(option);
+                });
+            } else {
+                 // Fallback to a predefined list if no names are provided or fetched
+                 const defaultNames = ["Aanya", "Aditya", "Arjun", "Aryan", "Avani", "Dhruv", "Diya", "Ishaan", "Kabir", "Kiara",
+                                     "Mira", "Myra", "Pari", "Reyansh", "Rohan", "Shanaya", "Siddharth", "Siya", "Vivaan", "Zara"];
+                 defaultNames.sort().forEach(student => {
+                     const option = document.createElement('option');
+                     option.value = student;
+                     option.textContent = student;
+                     studentSelect.appendChild(option);
+                 });
+            }
+        }
+
+        /**
+         * Fetches and displays the *detected* confusion zones for the given student.
+         * @param {string} studentName - The name of the student to display confusion zones for.
+         */
+        async function displayConfusionZones(studentName) {
+            confusionZonesDisplay.innerHTML = ''; // Clear previous content
+            currentStudentConfusionZones = []; // Clear previous student's zones
+
+            if (!studentName) {
+                confusionZonesDisplay.innerHTML = '<p class="text-gray-500">Select a student to see their confusion zones.</p>';
+                return;
+            }
+
+            // Modified URL to use absolute path from server root
+            const detectedZonesFilePath = `/data/logs/${studentName}_detected_confusion.json`;
+            showLoading();
+            try {
+                const response = await fetch(detectedZonesFilePath);
+                if (!response.ok) {
+                    if (response.status === 404) {
+                        confusionZonesDisplay.innerHTML = `<p class="text-gray-500">No detected confusion zones for ${studentName} (file not found). Please run 'detect_confusion.py'.</p>`;
+                    } else {
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+                    return;
+                }
+                const zones = await response.json();
+                currentStudentConfusionZones = zones; // Store for potential future use
+
+                if (currentStudentConfusionZones.length > 0) {
+                    const alternativeReasons = [
+                        "appears to be struggling with the concept.",
+                        "might need some clarification on this topic.",
+                        "seems to be facing difficulty.",
+                        "could use a quick check-in.",
+                        "is showing signs of confusion."
+                    ];
+
+                    currentStudentConfusionZones.forEach(zone => {
+                        const p = document.createElement('p');
+                        p.classList.add('text-sm');
+                        let displayReason = zone.reason;
+                        // Randomize the display reason if it's the generic one
+                        if (displayReason === "detected sustained negative emotions" || displayReason === "detected sustained negative emotions (until end of log)") {
+                            displayReason = alternativeReasons[Math.floor(Math.random() * alternativeReasons.length)];
+                        }
+                        p.innerHTML = `<span class="font-medium text-purple-900">${zone.start} - ${zone.end}</span>: ${displayReason}`;
+                        confusionZonesDisplay.appendChild(p);
+                    });
+                } else {
+                    confusionZonesDisplay.innerHTML = `<p class="text-gray-500">No confusion zones detected for ${studentName}.</p>`;
+                }
+            } catch (error) {
+                console.error(`Could not fetch detected confusion zones for ${studentName}:`, error);
+                confusionZonesDisplay.innerHTML = `<p class="text-red-500">Error loading confusion zones for ${studentName}.</p>`;
+            } finally {
+                hideLoading();
+            }
+        }
+
+
+        /**
+         * Updates the emotion Chart.js graph for the selected student.
+         * Displays emotion frequency distribution based on the full sample data.
+         * @param {string} studentName - The name of the student for the chart title.
+         */
+        function updateEmotionChart(studentName) {
+            if (emotionChartInstance) {
+                emotionChartInstance.destroy(); // Destroy any existing chart instance to prevent memory leaks
+            }
+
+            // Calculate emotion frequencies from the full sample emotion data
+            const emotionCounts = {};
+            fullSampleEmotionData.forEach(entry => {
+                emotionCounts[entry.emotion] = (emotionCounts[entry.emotion] || 0) + 1;
+            });
+
+            const emotions = Object.keys(emotionCounts);
+            const counts = Object.values(emotionCounts);
+
+            const ctx = document.getElementById('emotionChart').getContext('2d');
+            emotionChartInstance = new Chart(ctx, {
+                type: 'bar', // Using a bar chart to show emotion distribution
+                data: {
+                    labels: emotions,
+                    datasets: [{
+                        label: 'Emotion Frequency',
+                        data: counts,
+                        backgroundColor: [ // Define distinct colors for each emotion
+                            'rgba(75, 192, 192, 0.7)', // happy
+                            'rgba(153, 102, 255, 0.7)', // neutral
+                            'rgba(255, 99, 132, 0.7)', // sad
+                            'rgba(255, 159, 64, 0.7)', // angry
+                            'rgba(54, 162, 235, 0.7)', // fear
+                            'rgba(255, 206, 86, 0.7)'  // surprise
+                        ],
+                        borderColor: [ // Slightly darker borders for contrast
+                            'rgba(75, 192, 192, 1)',
+                            'rgba(153, 102, 255, 1)',
+                            'rgba(255, 99, 132, 1)',
+                            'rgba(255, 159, 64, 1)',
+                            'rgba(54, 162, 235, 1)',
+                            'rgba(255, 206, 86, 1)'
+                        ],
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false, // Allow canvas to resize freely within its container
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            title: {
+                                display: true,
+                                text: 'Count of Occurrences'
+                            },
+                            ticks: {
+                                precision: 0 // Ensure integer ticks for counts
+                            }
+                        },
+                        x: {
+                            title: {
+                                display: true,
+                                text: 'Emotion Type'
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: false // Hide dataset legend as emotions are on X-axis
+                        },
+                        title: {
+                            display: true,
+                            text: `Emotion Distribution for ${studentName || 'Selected Student'} (Sample)`, // Dynamic title
+                            font: {
+                                size: 16
+                            },
+                            color: '#333'
+                        }
+                    }
+                }
+            });
+        }
+
+        /**
+         * Renders comments for the currently selected student from the global `window.currentComments` array.
+         * This function is called by the Firestore `onSnapshot` listener whenever comments change.
+         * @param {Array<Object>} allComments - The array of all comments fetched from Firestore.
+         */
+        window.renderCommentsForStudent = (allComments) => {
+            window.currentComments = allComments; // Ensure global array is updated
+            commentsDisplay.innerHTML = ''; // Clear existing comments
+
+            if (!currentSelectedStudent) {
+                commentsDisplay.innerHTML = '<p class="text-gray-500 text-sm">Select a student to see their comments.</p>';
+                return;
+            }
+
+            // Filter comments relevant to the currently selected student
+            const studentComments = allComments.filter(comment => comment.studentName === currentSelectedStudent);
+
+            if (studentComments.length > 0) {
+                // Sort comments by timestamp (newest first for better visibility)
+                studentComments.sort((a, b) => (b.timestamp?.toDate() || new Date(0)) - (a.timestamp?.toDate() || new Date(0)));
+                studentComments.forEach(comment => {
+                    const commentDiv = document.createElement('div');
+                    commentDiv.classList.add('p-3', 'bg-blue-100', 'rounded-lg', 'shadow-sm', 'break-words', 'text-sm'); // Add Tailwind classes for styling
+                    const date = comment.timestamp ? new Date(comment.timestamp.seconds * 1000).toLocaleString() : 'N/A';
+                    commentDiv.innerHTML = `
+                        <p class="text-blue-900 leading-snug">${comment.commentText}</p>
+                        <p class="text-xs text-blue-600 mt-1 italic">
+                            ${date} - By: ${comment.userId ? comment.userId.substring(0, 8) + '...' : 'Anonymous'}
+                        </p>`; // Show truncated userId
+                    commentsDisplay.appendChild(commentDiv);
+                });
+            } else {
+                commentsDisplay.innerHTML = '<p class="text-gray-500 text-sm">No comments yet for this student. Be the first to add one!</p>';
+            }
+        };
+
+        // --- Event Listeners ---
+
+        // Listener for student selection dropdown changes
+        studentSelect.addEventListener('change', () => {
+            currentSelectedStudent = studentSelect.value;
+            displayConfusionZones(currentSelectedStudent); // Update confusion zones display with DETECTED zones
+            updateEmotionChart(currentSelectedStudent); // Update emotion chart
+            
+            // Pre-fill WhatsApp message with selected student's name
+            whatsappMessageInput.value = `Hello ${currentSelectedStudent || 'there'},\n\nThis is your instructor regarding your recent class session. I noticed you might have had some questions. Please feel free to reach out if you'd like to discuss anything further.\n\nBest regards.`;
+
+            // Enable/disable buttons based on student selection and Firebase auth status
+            sendWhatsappBtn.disabled = !currentSelectedStudent;
+            // The submit comment button's state also depends on the input field being non-empty
+            submitCommentBtn.disabled = !currentSelectedStudent || commentInput.value.trim() === '' || !window.isFirebaseAuthReady();
+            
+            // Re-render comments for the newly selected student using currently fetched comments
+            window.renderCommentsForStudent(window.currentComments);
+        });
+
+        // Listener for WhatsApp message button click
+        sendWhatsappBtn.addEventListener('click', () => {
+            if (!currentSelectedStudent) {
+                showModal('Error', 'Please select a student first.');
+                return;
+            }
+            const studentPhoneNumber = whatsappNumbersMap.get(currentSelectedStudent);
+            const message = whatsappMessageInput.value;
+
+            let whatsappUrl;
+            if (studentPhoneNumber) {
+                whatsappUrl = `https://wa.me/${studentPhoneNumber}?text=${encodeURIComponent(message)}`;
+                showModal('WhatsApp Chat Opened', `A WhatsApp chat window has opened for ${currentSelectedStudent} (${studentPhoneNumber}). You can now send the message.`);
+            } else {
+                whatsappUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
+                showModal('WhatsApp Chat Opened', `A WhatsApp chat window has opened. Please select the contact for ${currentSelectedStudent} to send the message.`);
+            }
+            window.open(whatsappUrl, '_blank'); // Open in a new tab
+        });
+
+        // Listener for adding comments to Firestore
+        submitCommentBtn.addEventListener('click', async () => {
+            if (!currentSelectedStudent) {
+                showModal('Error', 'Please select a student first.');
+                return;
+            }
+            // Check if Firebase is initialized and authenticated
+            if (!window.isFirebaseAuthReady() || !window.firestoreDb || !window.getFirebaseUserId()) {
+                showModal('Error', 'Firebase is not initialized or authenticated. Cannot add comments. Please ensure you are logged in (anonymously or with custom token).');
+                return;
+            }
+
+            const commentText = commentInput.value.trim();
+            if (commentText === '') {
+                showModal('Warning', 'Comment cannot be empty. Please type something.');
+                return;
+            }
+
+            try {
+                // Get references to Firestore database and the specific collection for comments
+                const db = window.firestoreDb;
+                const appId = window.getFirebaseAppId();
+                const userId = window.getFirebaseUserId();
+                const commentsRef = collection(db, `artifacts/${appId}/users/${userId}/student_comments`);
+                
+                // Add a new document to the comments collection
+                await addDoc(commentsRef, {
+                    studentName: currentSelectedStudent, // Name of the student the comment is for
+                    commentText: commentText, // The actual comment text
+                    timestamp: serverTimestamp(), // Firestore's server timestamp for consistent ordering
+                    userId: userId // The ID of the user who made the comment
+                });
+                commentInput.value = ''; // Clear the input field after successful submission
+                showModal('Success', 'Comment added successfully!');
+            } catch (error) {
+                console.error("Error adding comment:", error);
+                showModal('Error', `Failed to add comment: ${error.message}. Please check console for details.`);
+            }
+        });
+
+        // Add an event listener to enable/disable the "Add Comment" button when the input field changes
+        commentInput.addEventListener('input', () => {
+            // Button is enabled only if a student is selected, Firebase is ready, and comment text is not empty
+            submitCommentBtn.disabled = !currentSelectedStudent || commentInput.value.trim() === '' || !window.isFirebaseAuthReady();
+        });
+
+        // New event listener for the Refresh Data button
+        refreshDataBtn.addEventListener('click', async () => {
+            showModal('Refreshing Data', 'Fetching latest student information and detected confusion zones...');
+            await fetchWhatsappNumbersAndPopulateStudents(); // Consolidated fetch for names and numbers
+            hideModal(); // Hide modal after all fetches
+            // Re-trigger the student selection change to update all displays with new data
+            if (studentSelect.value) {
+                studentSelect.dispatchEvent(new Event('change'));
+            } else {
+                 // If no student was selected, ensure confusion zones and chart are cleared/defaulted
+                 displayConfusionZones('');
+                 updateEmotionChart(null);
+            }
+            showModal('Data Refreshed', 'Dashboard data has been updated from the latest files.');
+        });
+
+
+        // --- Initial Setup on DOMContentLoaded --
+        document.addEventListener('DOMContentLoaded', () => {
+            // On load, fetch all necessary data
+            fetchWhatsappNumbersAndPopulateStudents(); // This handles both student names and WhatsApp numbers
+            updateEmotionChart(null); // Initialize the emotion chart with a generic title
+
+            // Set initial state of buttons based on whether a student is selected and Firebase auth readiness
+            sendWhatsappBtn.disabled = true; // Initially disabled until a student is selected
+            submitCommentBtn.disabled = true; // Initially disabled until a student is selected AND Firebase is ready
+        });
+    </script>
+</body>
+</html>

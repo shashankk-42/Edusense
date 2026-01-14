@@ -1,0 +1,42 @@
+[
+  {
+    "start": "0:01:40",
+    "end": "0:01:50",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:08:20",
+    "end": "0:08:30",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:11:40",
+    "end": "0:11:50",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:14:20",
+    "end": "0:14:30",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:16:30",
+    "end": "0:16:40",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:20:00",
+    "end": "0:20:10",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:25:30",
+    "end": "0:25:40",
+    "reason": "detected sustained negative emotions"
+  },
+  {
+    "start": "0:28:30",
+    "end": "0:28:40",
+    "reason": "detected sustained negative emotions"
+  }
+]
